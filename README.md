@@ -1,6 +1,6 @@
 # Personal To-Do
 
-Gerenciador pessoal de tarefas com aplicativo desktop GTK e servidor MCP escrito em Rust. Organize grupos, pastas, tarefas e subtarefas; use prazos, lembretes, tags e descrições em Markdown. O servidor mantém os dados em SQLite e pode ser acessado por clientes MCP compatíveis.
+Gerenciador pessoal de tarefas com aplicativo desktop GTK e servidor MCP escrito em Rust. Organize grupos, pastas, tarefas e subtarefas; use prazos, lembretes, tags, prioridades e descrições em Markdown; acompanhe tudo num **Kanban pessoal** e em **projetos** com quadro próprio. O servidor mantém os dados em SQLite e pode ser acessado por clientes MCP compatíveis.
 
 > **Estado do projeto:** o caminho Linux/Kubuntu foi testado. macOS e Windows ainda são experimentais: não há instaladores `.app`/`.exe`, bandeja validada ou garantia de notificações nesses sistemas. A seção de cada plataforma informa os limites.
 
@@ -68,15 +68,43 @@ Instale MSYS2 UCRT64 e as dependências GTK 3 e PyGObject do mesmo ambiente, seg
 
 O servidor implementa **MCP Streamable HTTP stateless** em `/mcp`, protegido pelo cabeçalho `Authorization: Bearer <token>`. Configure o cliente MCP que preferir com a URL HTTPS do seu servidor e esse cabeçalho. O formato exato de configuração depende do cliente. Nunca compartilhe o token em capturas de tela ou commits.
 
-Ferramentas: `criar_item`, `listar_itens`, `obter_item`, `atualizar_item` e `excluir_item`. A listagem é resumida e paginada (`limite`, `cursor`, `proximo_cursor`); use `detalhes=true` ou `obter_item` para descrições. Prazos usam `DD/MM/AAAA`; lembretes aceitam ISO 8601 com fuso e são guardados em UTC. Tags são listas de até 12 nomes. Excluir um item também exclui seus descendentes.
+### MCP-first
+
+Tudo o que a interface faz passa pelas mesmas ferramentas MCP que a IA usa, e toda alteração aparece no desktop em tempo real (fluxo SSE em `/events`).
+
+| Ferramenta | Uso |
+|---|---|
+| `criar_item`, `atualizar_item`, `excluir_item` | Grupos, pastas e atividades. Atividades aceitam `prioridade` (`baixa`, `media`, `alta`, `urgente`) e entram no quadro com `coluna_id`, `projeto_id` ou `kanban_pessoal=true` (+ `posicao`). `coluna_id=null` tira do quadro. |
+| `listar_itens`, `obter_item` | Listagem resumida e paginada (`limite`, `cursor`, `proximo_cursor`); filtros `coluna_id`, `projeto_id`, `prioridade`. Cada item traz `ordem` (posição manual entre irmãos). |
+| `reordenar_itens` | Define a ordem manual de irmãos na lista (`ids` na ordem desejada). `atualizar_item(ordem, pai_id)` move um item só. |
+| `obter_guia` | Guia de operação para a IA (também como recurso MCP `todo://guia`). Fonte: [docs/MCP.md](docs/MCP.md). |
+| `obter_quadro` | Quadro completo numa chamada: colunas ordenadas e cartões compactos com subtarefas. Sem `projeto_id` = Kanban pessoal. |
+| `mover_cartoes` | Lote atômico de movimentos `{id, coluna_id, posicao}`. |
+| `gerenciar_coluna` | `criar`, `atualizar` (título, cor, `limite_wip`, `conclui`, posição), `excluir` (com `mover_cartoes_para`) e `reordenar`. |
+| `listar_projetos` | Projetos com total, concluídos, atrasados e `progresso` %. |
+| `gerenciar_projeto` | `criar` (colunas padrão ou próprias), `atualizar` (status, cor, emoji, prazo, descrição) e `excluir` (`confirmar=true`; `excluir_tarefas` opcional). |
+
+Regras do quadro: um cartão é uma atividade (não há cópia de dados). Entrar numa coluna com `conclui=true` marca a atividade como concluída; sair dela reabre. Marcar `concluida=true` em um cartão o leva à coluna de conclusão do quadro. O Kanban pessoal nasce com **Backlog, A fazer, Fazendo, Aguardando e Concluído**; projetos com **Backlog, A fazer, Em andamento, Em revisão e Concluído**.
+
+Prazos usam `DD/MM/AAAA`; lembretes aceitam ISO 8601 com fuso e são guardados em UTC. Tags são listas de até 12 nomes. Excluir um item também exclui seus descendentes. Implantação atual: [deploy/RAILWAY.md](deploy/RAILWAY.md).
 
 ## Testes
 
 ```sh
 cargo build --release --locked
 python3 tests/integration.py
+python3 tests/kanban.py            # Kanban, projetos, SSE; passe o binário 0.2 como 2º argumento para testar a migração
 python3 tests/reminders.py
 /usr/bin/python3 tests/desktop_ui.py  # Linux com sessão gráfica e bandeja compatível
+GDK_BACKEND=x11 /usr/bin/python3 tests/kanban_ui.py [pasta]   # interface do Kanban/Projetos (+ capturas)
+GDK_BACKEND=x11 /usr/bin/python3 tests/modals_ui.py pasta     # captura de todos os modais
+GDK_BACKEND=x11 /usr/bin/python3 tests/workspace_ui.py [pasta] # Quadros empilhados, lista hierárquica, calendário, Markdown
+```
+
+Com a sessão bloqueada o compositor não desenha janelas; rode os testes de interface num KWin virtual:
+
+```sh
+dbus-run-session -- kwin_wayland --virtual --width 1600 --height 1000 --xwayland --exit-with-session "env GDK_BACKEND=x11 /usr/bin/python3 tests/workspace_ui.py /tmp/capturas"
 ```
 
 `tests/frame_rate.py` faz uma medição pontual da animação em uma sessão gráfica; não garante 60 fps em todos os computadores. Consulte [desktop/README.md](desktop/README.md) para detalhes e limitações.
