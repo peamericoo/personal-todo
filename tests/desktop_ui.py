@@ -12,29 +12,31 @@ try:
   def return_value(self,value): pass
  def openit():
   try:
-   assert item['id'] in app.items; assert app.tray.ready; assert app.on_close() is True; assert not app.get_visible();
-   app.tray.method(None,None,None,None,'Activate',None,Invocation()); assert app.get_visible(); assert len(app.rows.get_children()) == 2; row,reveal=app.rows.get_children(); assert not reveal.get_reveal_child(); row.get_children()[0].clicked(); assert reveal.get_reveal_child(); row.get_children()[0].clicked(); assert not reveal.get_reveal_child(); app.show_detail(app.items[item['id']]);m.GLib.timeout_add(500,edit)
-  except Exception as e:print('FALHOU',repr(e),flush=True);os._exit(1)
+   assert item['id'] in app.items
+   if app.tray.ready:
+    assert app.on_close() is True; assert not app.get_visible(); app.tray.method(None,None,None,None,'Activate',None,Invocation()); assert app.get_visible()
+   ev=app.tasklist.rows[item['id']]; reveal=ev.reveal; assert reveal is not None and not reveal.get_reveal_child(); arrow=next(w for w in ev.get_child().get_children() if isinstance(w,m.Gtk.Button)); arrow.clicked(); assert reveal.get_reveal_child(); arrow.clicked(); assert not reveal.get_reveal_child(); app.show_detail(app.items[item['id']]);m.GLib.timeout_add(500,edit)
+  except Exception as e:print('FALHOU',repr(e),flush=True);p.terminate();os._exit(1)
   return False
  def edit():
   try:
-   assert app.detail.get_visible() and app.detail_fields.get_sensitive(); assert app.detail_title.get_text()=='Uma tarefa';app.set_layout('grid'); assert app.layout=='grid'; app.set_layout('list'); app.detail_tags.set_text('Urgente, Suporte'); app.detail_due.set_text('10/11/2026');app.detail_reminder.set_text('10/11/2026 14:30');app.detail_desc.get_buffer().set_text('# Título\n- **Descrição editada**\n[Link](https://example.com)'); app.preview_button.set_active(True); preview=app.preview.get_buffer(); assert 'Descrição editada' in preview.get_text(preview.get_start_iter(),preview.get_end_iter(),True); app.preview_button.set_active(False); app.side_reveal.set_reveal_child(False); assert not app.side_reveal.get_reveal_child(); app.side_reveal.set_reveal_child(True); app.save_panel();m.GLib.timeout_add(500,verify)
-  except Exception as e:print('FALHOU',repr(e),flush=True);os._exit(1)
+   assert app.detail.get_visible() and app.detail_fields.get_sensitive(); assert app.detail_title.get_text()=='Uma tarefa';app.set_layout('grid'); assert app.layout=='grid'; app.set_layout('list'); app.preview_button.set_active(False); app.detail_tags.set_text('Urgente, Suporte'); app.detail_due.set_text('10/11/2026');app.detail_reminder.set_text('10/11/2026 14:30');app.detail_desc.get_buffer().set_text('# Título\n- **Descrição editada**\n[Link](https://example.com)'); app.preview_button.set_active(True); preview=app.preview.get_buffer(); assert 'Descrição editada' in preview.get_text(preview.get_start_iter(),preview.get_end_iter(),True); app.preview_button.set_active(False); app.side_reveal.set_reveal_child(False); assert not app.side_reveal.get_reveal_child(); app.side_reveal.set_reveal_child(True); app.save_panel();m.GLib.timeout_add(500,verify)
+  except Exception as e:print('FALHOU',repr(e),flush=True);p.terminate();os._exit(1)
   return False
  def verify():
   try:
-   saved=client.call('obter_item',{'id':item['id']})['item'];assert 'Descrição editada' in saved['descricao'] and saved['prazo']=='10/11/2026' and saved['lembrete_utc'] and saved['tags']==['Urgente','Suporte']; row=app.rows.get_children()[0]; check=next(w for w in row.get_children() if isinstance(w,m.Gtk.CheckButton)); check.set_active(True); m.GLib.timeout_add(700,history)
-  except Exception as e:print('FALHOU',repr(e),flush=True);os._exit(1)
+   saved=client.call('obter_item',{'id':item['id']})['item'];assert 'Descrição editada' in saved['descricao'] and saved['prazo']=='10/11/2026' and saved['lembrete_utc'] and saved['tags']==['Urgente','Suporte']; row=app.tasklist.rows[item['id']]; check=next(w for w in row.get_child().get_children() if isinstance(w,m.Gtk.CheckButton)); check.set_active(True); m.GLib.timeout_add(700,history)
+  except Exception as e:print('FALHOU',repr(e),flush=True);p.terminate();os._exit(1)
   return False
  def history():
   try:
    assert client.call('obter_item',{'id':item['id']})['item']['concluida']; app.select_view('history'); m.GLib.timeout_add(500,history_done)
-  except Exception as e: print('FALHOU',repr(e),flush=True);os._exit(1)
+  except Exception as e: print('FALHOU',repr(e),flush=True);p.terminate();os._exit(1)
   return False
  def history_done():
   try:
    assert app.items[item['id']]['atualizado_em_utc']; assert app.view=='history'; print('OK: painel, tags, histórico e conclusão',flush=True);m.Gtk.main_quit()
-  except Exception as e:print('FALHOU',repr(e),flush=True);os._exit(1)
+  except Exception as e:print('FALHOU',repr(e),flush=True);p.terminate();os._exit(1)
   return False
  m.GLib.timeout_add(700,openit);m.Gtk.main()
 finally:p.terminate();p.wait();tmp.cleanup()

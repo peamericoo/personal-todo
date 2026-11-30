@@ -31,7 +31,7 @@ with tempfile.TemporaryDirectory() as d:
   msg={'jsonrpc':'2.0','id':1,'method':'tools/list'}
   assert req(msg,False)[0]==401 and req(msg,True,'https://evil.example')[0]==403
   assert rpc('initialize',{'protocolVersion':'2025-06-18'})['result']['protocolVersion']=='2025-06-18'
-  listed=rpc('tools/list')['result']['tools']; assert len(listed)==5
+  listed=rpc('tools/list')['result']['tools']; assert len(listed)==12
   assert next(t for t in listed if t['name']=='listar_itens')['annotations']['readOnlyHint']
   group=call('criar_item',{'tipo':'grupo','titulo':'Grupo'})['id'];folder=call('criar_item',{'tipo':'pasta','titulo':'Pasta','pai_id':group})['id']
   task=call('criar_item',{'tipo':'atividade','titulo':'Atividade','descricao':'Descrição completa','prazo':'29/02/2028','pai_id':folder})['id']
