@@ -35,12 +35,19 @@ CSS = b'''
 .subchip { font-size: 11px; font-weight: 600; color: #b3b6c4; background: #2a2d37; border-radius: 9px; padding: 1px 8px; }
 .subchip.complete { color: #9fe0bd; background: #23392f; }
 .crumb { font-size: 11px; color: #7f8394; }
+.tmeta { margin-top: 1px; }
 .duechip { font-size: 11px; border-radius: 9px; padding: 1px 8px; background: #2a2d37; color: #b3b6c4; }
 .duechip.overdue { background: #47262a; color: #ffb4ad; }
 .duechip.today { background: #463c22; color: #f3cf7a; }
-.listhint { color: #6f7383; font-size: 11px; margin-top: 10px; }
+.grouphead { margin: 18px 4px 6px 4px; }
+.grouptitle { font-size: 12px; font-weight: 700; color: #aeb2c2; }
+.groupcount { font-size: 11px; color: #7f8394; background: #23252e; border-radius: 9px; padding: 0 7px; }
+button.donetoggle { color: #8d91a2; padding: 4px 8px; margin: 2px 0 4px 2px; border-radius: 6px; font-size: 12px; }
+button.donetoggle:hover { color: #e3e5ef; background: #23252e; }
 progressbar.mini trough, progressbar.mini progress { min-height: 4px; min-width: 0; }
 progressbar.mini { min-width: 0; }
+progressbar.mini.horizontal > trough { min-width: 56px; }
+progressbar.mini.horizontal > trough > progress { min-width: 0; }
 '''
 
 
@@ -141,17 +148,33 @@ class TaskList:
             self.app.flash('Ordenação trocada para “Ordem manual”.')
 
     # ---------- renderização ----------
+    def container_of(self, item):
+        """Lista (pasta/grupo) mais próxima acima da tarefa, ou None."""
+        cur = self.app.items.get(item.get('pai_id')); seen = set()
+        while cur and cur['id'] not in seen:
+            if cur.get('tipo') in ('pasta', 'grupo'):
+                return cur
+            seen.add(cur['id']); cur = self.app.items.get(cur.get('pai_id'))
+        return None
+
+    def path(self, container):
+        parts = []; cur = container; seen = set()
+        while cur and cur['id'] not in seen and len(parts) < 4:
+            seen.add(cur['id']); parts.insert(0, cur['titulo']); cur = self.app.items.get(cur.get('pai_id'))
+        return parts
+
     def render(self, container, by_parent, tasks, view, selected):
         self.rows = {}
         ids = {t['id'] for t in tasks}
         fresh = set() if self.known is None else ids - self.known
         self.known = ids
         key = sort_key(self.mode)
+        self.slot = Gtk.SizeGroup(mode=Gtk.SizeGroupMode.HORIZONTAL)
 
-        def add(parent, depth, box):
-            for item in sorted(by_parent.get(parent, []), key=key):
+        def add(parent, depth, box, roots=None):
+            for item in sorted(roots if roots is not None else by_parent.get(parent, []), key=key):
                 children = by_parent.get(item['id'], [])
-                row = self.row(item, depth, children, view, show_crumb=depth == 0 and not selected)
+                row = self.row(item, depth, children, view, False)
                 box.pack_start(row, False, False, 0)
                 if item['id'] in fresh:
                     fade_in(row)
@@ -164,10 +187,49 @@ class TaskList:
                     add(item['id'], depth + 1, nested)
                     reveal.set_reveal_child(expanded)
                     row.reveal = reveal
-        add(None, 0, container)
-        if tasks and self.mode == 'manual':
-            hint = lbl('Arraste pela alça para reordenar · solte no meio de uma tarefa para torná-la subtarefa · Alt+↑↓ move · Alt+→ ← muda o nível', 'listhint', wrap=True)
-            container.pack_start(hint, False, False, 0)
+
+        # Agrupa as tarefas de primeiro nível pela lista (pasta) a que pertencem.
+        groups = {}
+        for item in by_parent.get(None, []):
+            c = self.container_of(item)
+            if selected is not None and c is not None and c['id'] == selected['id']:
+                c = None
+            groups.setdefault(c['id'] if c else None, (c, []))[1].append(item)
+        ordered = sorted(groups.values(), key=lambda g: (g[0] is not None, [p.casefold() for p in self.path(g[0])] if g[0] else []))
+        show_headers = len(ordered) > 1 or (ordered and ordered[0][0] is not None)
+        for c, roots in ordered:
+            gkey = c['id'] if c else 0
+            if show_headers:
+                head = Gtk.Box(spacing=8); head.get_style_context().add_class('grouphead')
+                title = ' › '.join(self.path(c)) if c else ('Nesta lista' if selected is not None else 'Sem lista')
+                head.pack_start(lbl(title, 'grouptitle'), False, False, 0)
+                head.pack_start(lbl(str(len(roots)), 'groupcount'), False, False, 0)
+                container.pack_start(head, False, False, 0)
+            active = [r for r in roots if not r.get('concluida')]
+            done = [r for r in roots if r.get('concluida')]
+            if view in ('done', 'history') or not active:
+                add(None, 0, container, roots)
+                continue
+            add(None, 0, container, active)
+            if done:
+                opening = gkey in self.app.open_done
+                toggle = Gtk.Button(); toggle.get_style_context().add_class('donetoggle'); toggle.set_relief(Gtk.ReliefStyle.NONE); toggle.set_halign(Gtk.Align.START)
+                inner = Gtk.Box(spacing=6)
+                chevron = Gtk.Image.new_from_icon_name('pan-down-symbolic' if opening else 'pan-end-symbolic', Gtk.IconSize.MENU)
+                inner.pack_start(chevron, False, False, 0); inner.pack_start(Gtk.Label(label=f'{len(done)} concluída' + ('' if len(done) == 1 else 's')), False, False, 0)
+                toggle.add(inner)
+                reveal = Gtk.Revealer(); reveal.set_transition_type(Gtk.RevealerTransitionType.SLIDE_DOWN); reveal.set_transition_duration(180)
+                box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3); reveal.add(box)
+                add(None, 0, box, done)
+                reveal.set_reveal_child(opening)
+
+                def flip(_b, k=gkey, r=reveal, ch=chevron):
+                    now = not r.get_reveal_child(); r.set_reveal_child(now)
+                    (self.app.open_done.add if now else self.app.open_done.discard)(k)
+                    ch.set_from_icon_name('pan-down-symbolic' if now else 'pan-end-symbolic', Gtk.IconSize.MENU)
+                toggle.connect('clicked', flip)
+                container.pack_start(toggle, False, False, 0)
+                container.pack_start(reveal, False, False, 0)
 
     def row(self, item, depth, children, view, show_crumb):
         app = self.app
@@ -198,9 +260,9 @@ class TaskList:
             icons.show_all(); icons.set_visible_child_name('open' if item['id'] in app.expanded else 'closed')
             arrow.add(icons); arrow.set_tooltip_text('Mostrar ou ocultar subtarefas')
             arrow.connect('clicked', lambda _b: self.toggle(ev, icons, item))
-            h.pack_start(arrow, False, False, 0)
+            self.slot.add_widget(arrow); h.pack_start(arrow, False, False, 0)
         else:
-            spacer = Gtk.Box(); spacer.set_size_request(26, -1); h.pack_start(spacer, False, False, 0)
+            spacer = Gtk.Box(); spacer.set_size_request(26, -1); self.slot.add_widget(spacer); h.pack_start(spacer, False, False, 0)
 
         ck = Gtk.CheckButton(); ck.set_active(bool(item.get('concluida'))); ck.set_sensitive(item['id'] not in app.pending); ck.connect('toggled', app.toggle, item)
         ck.set_valign(Gtk.Align.CENTER); h.pack_start(ck, False, False, 0)
@@ -216,36 +278,37 @@ class TaskList:
         if item.get('concluida'):
             tctx.add_class('done')
         texts.pack_start(title, False, False, 0)
-        parent = app.items.get(item.get('pai_id'))
-        if show_crumb and parent:
-            path = []
-            cur = parent; seen = set()
-            while cur and cur['id'] not in seen and len(path) < 3:
-                seen.add(cur['id']); path.insert(0, cur['titulo']); cur = app.items.get(cur.get('pai_id'))
-            texts.pack_start(lbl(' › '.join(path), 'crumb'), False, False, 0)
         h.pack_start(texts, True, True, 0)
 
-        if children:
-            total = len(children); done_n = sum(1 for c in children if c.get('concluida'))
-            box = Gtk.Box(spacing=6); box.set_valign(Gtk.Align.CENTER)
-            bar = Gtk.ProgressBar(); bar.get_style_context().add_class('mini'); bar.set_fraction(done_n / total); bar.set_size_request(52, -1); bar.set_valign(Gtk.Align.CENTER)
-            chip = lbl(f'{done_n}/{total}', 'subchip' + (' complete' if done_n == total else ''))
-            box.pack_start(bar, False, False, 0); box.pack_start(chip, False, False, 0)
-            box.set_tooltip_text(f'{done_n} de {total} subtarefas concluídas')
-            h.pack_start(box, False, False, 0)
-        for tag in item.get('tags', [])[:3]:
-            t = app.tag_widget(tag); t.set_valign(Gtk.Align.CENTER); h.pack_start(t, False, False, 0)
-        if view == 'history' and item.get('atualizado_em_utc'):
-            h.pack_start(lbl('Atualizada ' + item['atualizado_em_utc'][8:10] + '/' + item['atualizado_em_utc'][5:7], 'duechip'), False, False, 0)
+        # Segunda linha: metadados alinhados sob o título (prazo, progresso, etiquetas, sinais).
+        meta = Gtk.Box(spacing=10); meta.get_style_context().add_class('tmeta')
+        if view in ('done', 'history') and item.get('atualizado_em_utc'):
+            d = lbl('Concluída ' + item['atualizado_em_utc'][8:10] + '/' + item['atualizado_em_utc'][5:7], 'duechip'); meta.pack_start(d, False, False, 0)
         else:
             text, cls = due_info(item.get('prazo'), item.get('concluida'))
             if text:
-                d = lbl(text, 'duechip' + (' ' + cls if cls else '')); d.set_valign(Gtk.Align.CENTER); d.set_tooltip_text('Prazo ' + item['prazo']); h.pack_start(d, False, False, 0)
+                d = lbl(text, 'duechip' + (' ' + cls if cls else '')); d.set_tooltip_text('Prazo ' + item['prazo']); meta.pack_start(d, False, False, 0)
+        if children:
+            total = len(children); done_n = sum(1 for c in children if c.get('concluida'))
+            prog = Gtk.Box(spacing=6); prog.set_tooltip_text(f'{done_n} de {total} subtarefas concluídas')
+            bar = Gtk.ProgressBar(); bar.get_style_context().add_class('mini'); bar.set_fraction(done_n / total); bar.set_size_request(56, -1); bar.set_valign(Gtk.Align.CENTER)
+            prog.pack_start(bar, False, False, 0); prog.pack_start(lbl(f'{done_n}/{total}', 'subchip' + (' complete' if done_n == total else '')), False, False, 0)
+            meta.pack_start(prog, False, False, 0)
+        names = item.get('tags', [])
+        if names:
+            tags = Gtk.Box(spacing=5)
+            for tag in names[:3]:
+                tags.pack_start(app.tag_widget(tag), False, False, 0)
+            if len(names) > 3:
+                more = lbl(f'+{len(names) - 3}', 'groupcount'); more.set_tooltip_text(', '.join(names[3:])); tags.pack_start(more, False, False, 0)
+            meta.pack_start(tags, False, False, 0)
         if item.get('lembrete_utc'):
-            bell = Gtk.Image.new_from_icon_name('alarm-symbolic', Gtk.IconSize.MENU); bell.set_tooltip_text('Tem lembrete'); bell.set_opacity(0.75); h.pack_start(bell, False, False, 0)
+            bell = Gtk.Image.new_from_icon_name('alarm-symbolic', Gtk.IconSize.MENU); bell.set_tooltip_text('Tem lembrete'); bell.set_opacity(0.7); meta.pack_start(bell, False, False, 0)
         if item.get('coluna_id'):
             where = app.project_names.get(item.get('projeto_id'), 'Projeto') if item.get('projeto_id') else 'Kanban pessoal'
-            b = Gtk.Image.new_from_icon_name('view-column-symbolic', Gtk.IconSize.MENU); b.set_opacity(0.55); b.set_tooltip_text('No quadro: ' + where); h.pack_start(b, False, False, 0)
+            bi = Gtk.Image.new_from_icon_name('view-column-symbolic', Gtk.IconSize.MENU); bi.set_opacity(0.55); bi.set_tooltip_text('No quadro: ' + where); meta.pack_start(bi, False, False, 0)
+        if meta.get_children():
+            texts.set_spacing(5); texts.pack_start(meta, False, False, 0)
 
         actions = Gtk.Box(spacing=0); actions.set_opacity(0.0)
         icon_button = self.icon_button

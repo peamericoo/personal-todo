@@ -70,6 +70,8 @@ progressbar progress { background: #aebcf5; min-height: 6px; border-radius: 3px;
 .stack-stripe { border-radius: 3px; min-width: 4px; }
 .stack-body { padding: 0; }
 .toast { background: #2b2f45; color: #e8ebff; border: 1px solid #45508f; border-radius: 9px; padding: 9px 14px; font-size: 13px; }
+.tagpill { background: #262933; border: 1px solid #323542; border-radius: 10px; padding: 1px 8px 1px 6px; }
+.tagpill label { font-size: 11px; color: #c9ccd8; }
 .live-on { color: #7fd1a8; font-size: 11px; }
 .live-off { color: #8d909e; font-size: 11px; }
 .swatch { border-radius: 50%; min-width: 18px; min-height: 18px; padding: 0; border: 2px solid transparent; }
@@ -231,7 +233,8 @@ class KanbanBoard(Gtk.Box):
 
         bar = Gtk.Box(spacing=6); bar.get_style_context().add_class('ktoolbar')
         self.summary = lbl('', 'subtle')
-        bar.pack_start(self.summary, True, True, 0)
+        if projeto_id is None:
+            bar.pack_start(flat_button('go-previous-symbolic', 'Voltar para Quadros', lambda *_: self.app.select_view('boards'), 'Quadros'), False, False, 0)
         self.done_toggle = Gtk.CheckButton(label='Mostrar concluídas')
         self.done_toggle.set_active(True)
         self.done_toggle.connect('toggled', self.toggle_done)
@@ -966,7 +969,7 @@ class ProjectsView(Gtk.Box):
         query = self.app.search.get_text().strip().casefold()
         items = [p for p in self.projects if not query or query in p['nome'].casefold() or query in (p.get('descricao') or '').casefold()]
         total = len(items)
-        self.summary.set_text(f'{total} ' + ('projeto' if total == 1 else 'projetos'))
+        self.summary.set_text('')
         for p in items:
             self.flow.add(self.project_card(p))
         if not items:
@@ -1184,15 +1187,18 @@ class StackedBoards(Gtk.Box):
         self.order = []
         self.filter = 'ativos'
         bar = Gtk.Box(spacing=8); bar.get_style_context().add_class('ktoolbar')
-        self.summary = lbl('', 'subtle'); bar.pack_start(self.summary, True, True, 0)
+        self.summary = lbl('', 'subtle')
         self.filter_combo = Gtk.ComboBoxText()
         for key, text in [('ativos', 'Projetos em andamento'), ('todos', 'Todos os projetos')]:
             self.filter_combo.append(key, text)
         self.filter_combo.set_active_id('ativos'); self.filter_combo.connect('changed', lambda c: (setattr(self, 'filter', c.get_active_id()), self.load()))
         bar.pack_end(self.filter_combo, False, False, 0)
-        bar.pack_end(flat_button('pan-down-symbolic', 'Expandir todos', lambda *_: self.set_all(True), 'Expandir'), False, False, 0)
-        bar.pack_end(flat_button('pan-end-symbolic', 'Recolher todos', lambda *_: self.set_all(False), 'Recolher'), False, False, 0)
-        bar.pack_end(flat_button('list-add-symbolic', 'Novo projeto', lambda *_: self.app.projects.edit_project(None), 'Projeto'), False, False, 0)
+        self.fold = Gtk.Button(); self.fold.get_style_context().add_class('icon')
+        self.fold_box = Gtk.Box(spacing=6); self.fold_icon = icon('pan-end-symbolic'); self.fold_label = Gtk.Label(label='Recolher tudo')
+        self.fold_box.pack_start(self.fold_icon, False, False, 0); self.fold_box.pack_start(self.fold_label, False, False, 0); self.fold.add(self.fold_box)
+        self.fold.connect('clicked', lambda *_: self.set_all(not self.any_open()))
+        bar.pack_start(flat_button('list-add-symbolic', 'Novo projeto', lambda *_: self.app.projects.edit_project(None), 'Novo projeto'), False, False, 0)
+        bar.pack_end(self.fold, False, False, 0)
         self.pack_start(bar, False, False, 0)
         self.scroll = Gtk.ScrolledWindow(); self.scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC); self.scroll.set_vexpand(True)
         self.column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16); self.column.set_margin_bottom(24)
@@ -1246,8 +1252,7 @@ class StackedBoards(Gtk.Box):
                 sec.board.load()
             else:
                 sec.stale = True
-        n = len(entries) - 1
-        self.summary.set_text(f'Kanban pessoal + {n} ' + ('projeto' if n == 1 else 'projetos') + ' · arraste cartões entre quadros')
+        self.update_fold()
 
     def section(self, p):
         pid = None if p is None else p['id']
@@ -1290,11 +1295,23 @@ class StackedBoards(Gtk.Box):
         self.save_collapsed(sec.key, not opening)
         if opening and sec.stale:
             sec.board.load()
+        if hasattr(self, 'fold_label'):
+            self.update_fold()
         return True
+
+    def any_open(self):
+        return any(sec.reveal.get_reveal_child() for sec in self.sections.values())
+
+    def update_fold(self):
+        opened = self.any_open()
+        self.fold_label.set_text('Recolher tudo' if opened else 'Expandir tudo')
+        self.fold_icon.set_from_icon_name('pan-up-symbolic' if opened else 'pan-down-symbolic', Gtk.IconSize.MENU)
+        self.fold.set_tooltip_text('Recolher todos os quadros' if opened else 'Expandir todos os quadros')
 
     def set_all(self, opening):
         for sec in self.sections.values():
             self.toggle(sec, opening)
+        self.update_fold()
 
     def open_full(self, p):
         self.app.select_view('projects')

@@ -104,18 +104,18 @@ class App(Gtk.Window):
     def __init__(self):
         super().__init__(title='Personal To-Do'); self.set_icon_from_file(str(Path(__file__).with_name('app-icon.png'))); self.set_default_size(1100,720); self.set_size_request(720,480); self.connect('destroy',Gtk.main_quit); self.connect('delete-event',self.on_close); self.connect('key-press-event',self.window_key)
         self.client=None; self.items={}; self.details_cache={}; self.selected=None; self.view='tasks'; self.expanded=set(); self.generation=0; self.pending=set(); self.tree_updating=False; self.partial=False; self.layout='list'; self.history_items=[]; self.detail_id=None; self.detail_generation=0; self.active_task_id=None; self._detail_anim=0
-        self.board_columns={}; self.project_names={}; self.projects_cache=None; self.live=None; self.live_ok=False; self.prefs=self.load_prefs(); self.sort_mode=self.prefs.get('sort','manual') if self.prefs.get('sort') in dict(SORTS) else 'manual'; self.tasklist=TaskList(self,icon_button); self._refresh_timer=None; self._refresh_items_only=True; self._flash_timer=None
+        self.board_columns={}; self.project_names={}; self.projects_cache=None; self.live=None; self.live_ok=False; self.open_done=set(); self.prefs=self.load_prefs(); self.sort_mode=self.prefs.get('sort','manual') if self.prefs.get('sort') in dict(SORTS) else 'manual'; self.tasklist=TaskList(self,icon_button); self._refresh_timer=None; self._refresh_items_only=True; self._flash_timer=None
         provider=Gtk.CssProvider(); provider.load_from_data(CSS); Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(),provider,Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
         kprovider=Gtk.CssProvider(); kprovider.load_from_data(KANBAN_CSS+UI_CSS+PICKER_CSS+TASK_CSS); Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(),kprovider,Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
         root=Gtk.Box(); self.add(root)
         self.left_pane=Gtk.Paned(orientation=Gtk.Orientation.HORIZONTAL); self.right_pane=Gtk.Paned(orientation=Gtk.Orientation.HORIZONTAL); root.pack_start(self.left_pane,True,True,0); self.left_pane.pack2(self.right_pane,True,False); self.widths=self.load_widths(); self.left_pane.connect('notify::position',self.width_changed); self.right_pane.connect('notify::position',self.width_changed); self.right_pane.connect('size-allocate',self.initial_right_width)
         self.side_reveal=Gtk.Revealer(); self.side_reveal.set_transition_type(Gtk.RevealerTransitionType.SLIDE_RIGHT); self.side_reveal.set_transition_duration(220); self.side_reveal.set_reveal_child(True); self.side_reveal.get_style_context().add_class('sidebar'); self.left_pane.pack1(self.side_reveal,False,False)
         side=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=3); side.set_size_request(180,-1); side.set_border_width(14); self.side_reveal.add(side)
-        top=Gtk.Box(spacing=8); brand=label('Personal To-Do','brand'); top.pack_start(brand,True,True,5); top.pack_end(icon_button('application-exit-symbolic',lambda *_:self.quit_app(),'Sair'),False,False,0); top.pack_end(icon_button('emblem-system-symbolic',self.connect_dialog,'Conexão'),False,False,0); side.pack_start(top,False,False,10)
+        top=Gtk.Box(spacing=8); brand=label('Personal To-Do','brand'); top.pack_start(brand,True,True,5); top.pack_end(icon_button('emblem-system-symbolic',self.connect_dialog,'Conexão'),False,False,0); side.pack_start(top,False,False,10)
         self.search=Gtk.SearchEntry(); self.search.set_placeholder_text('Pesquisar'); self.search.connect('search-changed',lambda *_:self.on_search()); side.pack_start(self.search,False,False,5)
         self.nav={}
-        for key,title,icon in [('tasks','Tarefas','view-list-symbolic'),('open','Em aberto','document-edit-symbolic'),('done','Concluídas','emblem-ok-symbolic'),('history','Histórico','document-open-recent-symbolic'),('kanban','Kanban pessoal','view-column-symbolic'),('boards','Quadros','view-dual-symbolic'),('projects','Projetos','folder-documents-symbolic')]:
-            if key=='kanban':
+        for key,title,icon in [('tasks','Tarefas','view-list-symbolic'),('open','Em aberto','document-edit-symbolic'),('done','Concluídas','emblem-ok-symbolic'),('boards','Quadros','view-dual-symbolic'),('projects','Projetos','folder-documents-symbolic')]:
+            if key=='boards':
                 cap_plan=label('Planejamento','subtle'); cap_plan.set_margin_top(14); cap_plan.set_margin_bottom(4); cap_plan.set_margin_start(7); side.pack_start(cap_plan,False,False,0)
             b=nav_button(title,icon,lambda _, k=key:self.select_view(k)); self.nav[key]=b; side.pack_start(b,False,False,0)
         sep=Gtk.Separator(); sep.set_margin_top(10); sep.set_margin_bottom(8); side.pack_start(sep,False,False,0)
@@ -123,10 +123,10 @@ class App(Gtk.Window):
         self.custom_icons=self.load_icons(); self.tag_colors=self.load_tag_colors(); self.model=Gtk.TreeStore(str,str,int); self.tree=Gtk.TreeView(model=self.model); self.tree.set_headers_visible(False); self.tree.set_enable_search(False); self.tree.set_level_indentation(8); self.tree.connect('button-press-event',self.tree_context)
         col=Gtk.TreeViewColumn(); pic=Gtk.CellRendererPixbuf(); col.pack_start(pic,False); col.add_attribute(pic,'icon-name',0); text=Gtk.CellRendererText(); text.set_property('ellipsize',3); text.set_property('ypad',7); text.set_property('xpad',6); col.pack_start(text,True); col.add_attribute(text,'text',1); self.tree.append_column(col)
         self.tree.get_selection().connect('changed',self.on_tree_select); self.tree.connect('row-expanded',self.on_tree_expanded); self.tree.connect('row-collapsed',self.on_tree_collapsed)
-        tree_scroll=Gtk.ScrolledWindow(); tree_scroll.set_policy(Gtk.PolicyType.NEVER,Gtk.PolicyType.AUTOMATIC); tree_scroll.add(self.tree); side.pack_start(tree_scroll,True,True,0)
+        tree_scroll=Gtk.ScrolledWindow(); tree_scroll.set_policy(Gtk.PolicyType.EXTERNAL,Gtk.PolicyType.AUTOMATIC); col.set_expand(True); col.set_sizing(Gtk.TreeViewColumnSizing.FIXED); tree_scroll.add(self.tree); side.pack_start(tree_scroll,True,True,0)
         foot=Gtk.Box(spacing=6); self.live_label=label('○ Desconectado','live-off'); self.live_label.set_tooltip_text('Sincronização em tempo real com o servidor MCP'); foot.pack_start(self.live_label,True,True,6); foot.pack_end(icon_button('view-refresh-symbolic',lambda *_:self.refresh_all(),'Atualizar'),False,False,0); side.pack_end(foot,False,False,0)
         content=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=0); content.set_border_width(32); content.get_style_context().add_class('content'); self.right_pane.pack1(content,True,False)
-        header=Gtk.Box(spacing=8); self.heading=label('Tarefas','heading'); header.pack_start(self.heading,True,True,0); header.pack_start(icon_button('open-menu-symbolic',lambda *_:self.side_reveal.set_reveal_child(not self.side_reveal.get_reveal_child()),'Mostrar ou ocultar listas'),False,False,0); self.list_view=icon_button('view-list-symbolic',lambda *_:self.set_layout('list'),'Visualização em lista'); self.grid_view=icon_button('view-grid-symbolic',lambda *_:self.set_layout('grid'),'Visualização em grade'); header.pack_start(self.list_view,False,False,0); header.pack_start(self.grid_view,False,False,0); self.add_folder=icon_button('folder-new-symbolic',lambda *_:self.editor(None,'pasta'),'Nova pasta'); header.pack_end(self.add_folder,False,False,0); self.sort_combo=Gtk.ComboBoxText(); self.sort_combo.set_tooltip_text('Ordenação da lista'); self.sort_combo.set_valign(Gtk.Align.CENTER)
+        header=Gtk.Box(spacing=8); self.heading=label('Tarefas','heading'); header.pack_start(self.heading,True,True,0); header.pack_start(icon_button('sidebar-show-symbolic',lambda *_:self.side_reveal.set_reveal_child(not self.side_reveal.get_reveal_child()),'Mostrar ou ocultar a barra lateral'),False,False,0); self.list_view=icon_button('view-list-symbolic',lambda *_:self.set_layout('list'),'Visualização em lista'); self.grid_view=icon_button('view-grid-symbolic',lambda *_:self.set_layout('grid'),'Visualização em grade'); header.pack_start(self.list_view,False,False,0); header.pack_start(self.grid_view,False,False,0); self.add_folder=icon_button('folder-new-symbolic',lambda *_:self.editor(None,'pasta'),'Nova pasta'); header.pack_end(self.add_folder,False,False,0); self.sort_combo=Gtk.ComboBoxText(); self.sort_combo.set_tooltip_text('Ordenação da lista'); self.sort_combo.set_valign(Gtk.Align.CENTER)
         for key,text in SORTS: self.sort_combo.append(key,text)
         self.sort_combo.set_active_id(self.sort_mode); self.sort_combo.connect('changed',lambda c:self.set_sort(c.get_active_id(),save_only=False)); header.pack_end(self.sort_combo,False,False,8); self.edit_selected=icon_button('document-edit-symbolic',lambda *_:self.open_selected(),'Personalizar lista'); header.pack_end(self.edit_selected,False,False,0); content.pack_start(header,False,False,0)
         self.caption=label('','subtle'); self.caption.set_margin_top(6); self.caption.set_margin_bottom(20); content.pack_start(self.caption,False,False,0)
@@ -203,13 +203,14 @@ class App(Gtk.Window):
         if generation==self.generation: self.partial=False; self.error(message); self.render_tasks()
         return False
     def update_nav(self):
+        alias={'kanban':'boards','history':'done'}
         for key,b in self.nav.items():
             ctx=b.get_style_context()
-            if self.selected is None and self.view==key: ctx.add_class('selected')
+            if self.selected is None and alias.get(self.view,self.view)==key: ctx.add_class('selected')
             else: ctx.remove_class('selected')
     def select_view(self,view):
         self.selected=None; self.view=view; self.tree.get_selection().unselect_all(); self.update_nav(); self.render_tasks()
-        if view=='history': self.load_history()
+        if view in ('history','done'): self.load_history()
         elif view=='kanban': self.kanban.load()
         elif view=='projects': self.projects.show_list()
         elif view=='boards': self.boards.load()
@@ -257,7 +258,13 @@ class App(Gtk.Window):
             data=json.loads(self.tag_colors_path().read_text());return {str(k):v for k,v in data.items() if v in palette}
         except (OSError,ValueError,TypeError,AttributeError):return {}
     def tag_widget(self,text):
-        box=Gtk.EventBox();box.add(tag_label(text,self.tag_colors.get(text.casefold())));box.set_tooltip_text('Clique com o botão direito para mudar a cor');box.connect('button-press-event',self.tag_context,text);return box
+        import hashlib
+        palette=['#7f93d6','#9a86d0','#5fae9c','#c49a5a','#c97a93','#7d97ab']
+        color=self.tag_colors.get(text.casefold()) or palette[hashlib.sha256(text.casefold().encode()).digest()[0]%len(palette)]
+        box=Gtk.EventBox(); pill=Gtk.Box(spacing=5); pill.get_style_context().add_class('tagpill')
+        dot=Gtk.Label(); dot.set_markup('<span foreground="'+color+'" size="small">●</span>'); pill.pack_start(dot,False,False,0)
+        name=Gtk.Label(label=text); name.set_ellipsize(3); name.set_max_width_chars(14); pill.pack_start(name,False,False,0)
+        box.add(pill); box.set_valign(Gtk.Align.CENTER); box.set_tooltip_text(text+' — botão direito para mudar a cor'); box.connect('button-press-event',self.tag_context,text); return box
     def tag_context(self,widget,event,text):
         if event.button!=3:return False
         menu=Gtk.Menu()
@@ -300,6 +307,7 @@ class App(Gtk.Window):
     def select_task(self,widget,item):
         self.active_task_id=item['id'];widget.grab_focus();self.show_detail(item);return True
     def window_key(self,_widget,event):
+        if event.keyval in (Gdk.KEY_q,Gdk.KEY_Q) and event.state & Gdk.ModifierType.CONTROL_MASK: self.quit_app(); return True
         if event.keyval!=Gdk.KEY_space or event.state & (Gdk.ModifierType.CONTROL_MASK|Gdk.ModifierType.MOD1_MASK|Gdk.ModifierType.SUPER_MASK):return False
         focus=self.get_focus()
         if isinstance(focus,(Gtk.Entry,Gtk.TextView,Gtk.SpinButton,Gtk.SearchEntry,Gtk.CheckButton,Gtk.Button)):return False
@@ -380,13 +388,14 @@ class App(Gtk.Window):
         for w in (self.list_view,self.grid_view,self.add_folder,self.sort_combo): w.set_visible(not board_view)
         if board_view:
             self.pages.set_visible_child_name(self.view); self.edit_selected.set_visible(False)
-            if self.view=='kanban': self.heading.set_text('Kanban'); self.caption.set_text('Seu quadro pessoal. Arraste cartões entre colunas; a IA vê e organiza o mesmo quadro.')
-            elif self.view=='boards': self.heading.set_text('Quadros'); self.caption.set_text('Todos os seus quadros na mesma tela. Recolha, expanda e mova cartões entre projetos.')
-            else: self.heading.set_text(self.projects.heading()); self.caption.set_text('Cada projeto tem seu próprio quadro, progresso e prazo.')
+            self.caption.set_text(''); self.caption.hide()
+            if self.view=='kanban': self.heading.set_text('Kanban pessoal')
+            elif self.view=='boards': self.heading.set_text('Quadros')
+            else: self.heading.set_text(self.projects.heading())
             return
-        self.pages.set_visible_child_name('tasks')
+        self.pages.set_visible_child_name('tasks'); self.caption.show()
         for child in self.rows.get_children(): self.rows.remove(child)
-        selected=self.items.get(self.selected); self.heading.set_text(selected['titulo'] if selected else {'tasks':'Tarefas','open':'Em aberto','done':'Concluídas','history':'Histórico'}[self.view]); self.edit_selected.set_visible(bool(selected)); self.edit_selected.set_sensitive(bool(selected)); self.add_folder.set_sensitive(not selected or selected['tipo'] in ('grupo','pasta'))
+        selected=self.items.get(self.selected); self.heading.set_text(selected['titulo'] if selected else {'tasks':'Tarefas','open':'Em aberto','done':'Concluídas','history':'Concluídas'}.get(self.view,'Tarefas')); self.edit_selected.set_visible(bool(selected)); self.edit_selected.set_sensitive(bool(selected)); self.add_folder.set_sensitive(not selected or selected['tipo'] in ('grupo','pasta'))
         query=self.search.get_text().strip().casefold(); self.list_view.get_style_context().remove_class('selected'); self.grid_view.get_style_context().remove_class('selected'); (self.list_view if self.layout=='list' else self.grid_view).get_style_context().add_class('selected'); tasks=[i for i in self.items.values() if i['tipo']=='atividade']
         if selected: tasks=[i for i in tasks if i.get('pai_id')==selected['id'] or self.is_descendant(i,selected['id'])]
         elif self.view=='open': tasks=[i for i in tasks if not i.get('concluida')]

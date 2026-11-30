@@ -119,6 +119,9 @@ def collapsed():
 def list_view():
     rows = app.tasklist.rows
     assert parent in rows and subs[1] in rows
+    for rid, ev in rows.items():
+        texts = next(w for w in ev.get_child().get_children() if isinstance(w, Gtk.Box) and w.get_orientation() == Gtk.Orientation.VERTICAL)
+        assert texts.get_allocated_width() > 80, ('título sem espaço', rid, texts.get_allocated_width())
     snap('w3-lista')
     # Reordenar: 'Revisar orçamento' para o topo da pasta.
     order = [s['id'] for s in app.tasklist.siblings(pasta)]
